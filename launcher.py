@@ -68,30 +68,24 @@ def _load_from_url():
     raise RuntimeError("; ".join(errors))
 
 
-def load_core_source():
-    """(source_code, holat_xabari) qaytaradi."""
-    cache_path = os.path.join(_cache_dir(), "hisobfaktura_core.py")
-
+def _read_text(path):
     try:
-        text = _load_from_url()
-        with open(cache_path, "w", encoding="utf-8") as f:
-            f.write(text)
-        return text, "✓ Internetdan eng so'nggi versiya yuklab olindi."
-    except Exception:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _save_cache(path, source):
+    """Avval vaqtinchalik faylga yozadi: yozish yarmida uzilsa, keshda
+    chala fayl qolmaydi."""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(source)
+        os.replace(tmp, path)
+    except OSError:
         pass
-
-    if os.path.exists(cache_path):
-        try:
-            with open(cache_path, encoding="utf-8") as f:
-                text = f.read()
-            return text, "⚠ Internetga ulanib bo'lmadi — avval yuklab olingan versiya ishlatildi."
-        except Exception:
-            pass
-
-    fallback = _bundled_fallback_path()
-    with open(fallback, encoding="utf-8") as f:
-        text = f.read()
-    return text, "⚠ Internetga ulanib bo'lmadi — dastur ichidagi zaxira versiya ishlatildi."
 
 
 def _exec_module(source):
@@ -101,29 +95,57 @@ def _exec_module(source):
     return module
 
 
-def main():
-    source, status = load_core_source()
-    os.environ["HF2PL_UPDATE_STATUS"] = status
+def load_module():
+    """Ishga tushadigan birinchi nusxani topadi: internet, kesh, zaxira.
+
+    Kesh faqat yangi kod xatosiz yuklangandan keyin yangilanadi. Aks holda
+    buzuq versiya oxirgi ishlagan nusxani o'chirib yuborardi.
+    (modul, holat_xabari) qaytaradi."""
+    cache_path = os.path.join(_cache_dir(), "hisobfaktura_core.py")
 
     try:
-        module = _exec_module(source)
-    except Exception as exc:  # yuklangan kod buzuq bo'lsa — zaxiraga qaytamiz
+        source = _load_from_url()
+    except Exception:  # noqa: BLE001
+        reason = "Internetga ulanib bo'lmadi"
+    else:
         try:
-            fallback = _bundled_fallback_path()
-            with open(fallback, encoding="utf-8") as f:
-                source = f.read()
-            os.environ["HF2PL_UPDATE_STATUS"] = (
-                f"⚠ Yangi versiyada xatolik topildi ({exc}) — zaxira versiya ishlatildi."
-            )
             module = _exec_module(source)
-        except Exception as exc2:
-            import tkinter as tk
-            from tkinter import messagebox
-            root = tk.Tk()
-            root.withdraw()
-            messagebox.showerror("Xatolik", f"Dasturni ishga tushirib bo'lmadi:\n{exc2}")
-            return
+        except Exception as exc:  # noqa: BLE001
+            reason = f"Yangi versiyada xatolik topildi ({exc})"
+        else:
+            _save_cache(cache_path, source)
+            return module, "✓ Internetdan eng so'nggi versiya yuklab olindi."
 
+    source = _read_text(cache_path)
+    if source:
+        try:
+            return (
+                _exec_module(source),
+                f"⚠ {reason} — avval yuklab olingan versiya ishlatildi.",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    with open(_bundled_fallback_path(), encoding="utf-8") as f:
+        source = f.read()
+    return (
+        _exec_module(source),
+        f"⚠ {reason} — dastur ichidagi zaxira versiya ishlatildi.",
+    )
+
+
+def main():
+    try:
+        module, status = load_module()
+    except Exception as exc:  # noqa: BLE001
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("Xatolik", f"Dasturni ishga tushirib bo'lmadi:\n{exc}")
+        return
+
+    os.environ["HF2PL_UPDATE_STATUS"] = status
     module.main()
 
 
